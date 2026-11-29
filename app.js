@@ -2516,10 +2516,25 @@
     function welcomeItem() {
       return '<article class="cm welcome"><header><span class="who"><i class="dot"></i>Coach</span><time></time></header><div class="cmd"><p><b>Salut Paul.</b> Pose-moi une question sur ta semaine, ta dernière sortie ou ta prépa course.</p><p>Je peux aussi proposer des changements de plan : rien ne bouge tant que tu ne les as pas validés.</p></div></article>';
     }
+    function normDebriefText_(s) { return String(s || '').trim().replace(/\s+/g, ' '); }
+    function debriefDupOfCard_(m, cardNorms) {
+      if (m.role !== 'assistant' || m.proposal_id) return false;
+      var tag = m.tag || '', tn = normDebriefText_(m.text);
+      if (!tn || (tag && tag !== 'debrief')) return false;
+      for (var i = 0; i < cardNorms.length; i++) {
+        var cn = cardNorms[i]; if (!cn) continue;
+        if (tag === 'debrief' && (tn === cn || tn.indexOf(cn) === 0 || cn.indexOf(tn) === 0)) return true;
+        if (!tag && tn === cn) return true;
+      }
+      return false;
+    }
     function timeline() {
       var items = [];
+      // v110 : hide chat `tag:debrief` when the Debrief card already shows the same text.
+      var cardNorms = ((C.brief && C.brief.debriefs) || []).map(function (a) { return normDebriefText_(a.text); });
       C.msgs.forEach(function (m) {
         if (m.role === 'system' && m.proposal_id) return; // la carte suffit
+        if (debriefDupOfCard_(m, cardNorms)) return;
         items.push({ ts: String(m.ts || ''), ms: m._ms || 0, k: m._key || 'm|' + (m.msg_id || m.ts), m: m });
       });
       var shown = {}; C.msgs.forEach(function (m) { if (m.proposal_id) shown[m.proposal_id] = 1; });
