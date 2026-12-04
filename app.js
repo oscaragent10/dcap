@@ -2126,6 +2126,27 @@
     var sc = $('#chat-sc'), REDUCED = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)');
     function nearBottom(th) { return sc.scrollHeight - sc.scrollTop - sc.clientHeight < (th || 70); }
     function stickNow() { if (focusing()) return; if (C.isOpen && C.stick) sc.scrollTop = sc.scrollHeight; }
+    // ---- v111 : le fil ne bouge pas quand la taille change (PC : poignée / fenêtre du navigateur, saisie qui grandit, clavier / visualViewport).
+    // Collé en bas → on reste collé (stickNow). Remonté → ANCRE = premier message visible + son décalage par rapport au haut du fil,
+    // sauvée à chaque défilement (avant tout changement de mise en page), rétablie après le changement par le ResizeObserver
+    // (le texte qui se reflue, une carte qui s'ouvre, une image qui charge au-dessus ne déplacent plus la vue). overflow-anchor reste « none »
+    // dans le CSS : Safari ne le gère pas, et une double correction (navigateur + nous) ferait sauter.
+    var AN = null;
+    function anchorSave() {
+      if (!C.isOpen || !sc.clientHeight) { AN = null; return; }
+      var top = sc.getBoundingClientRect().top, kids = box.children, lo = 0, hi = kids.length - 1, f = -1;
+      while (lo <= hi) { var mid = (lo + hi) >> 1; if (kids[mid].getBoundingClientRect().bottom > top + 1) { f = mid; hi = mid - 1; } else lo = mid + 1; }
+      if (f < 0) { AN = null; return; }
+      AN = { el: kids[f], off: kids[f].getBoundingClientRect().top - top, w: sc.clientWidth, h: sc.clientHeight };
+    }
+    function anchorRestore() {
+      if (!C.isOpen || !sc.clientHeight) return;
+      if (!AN || !AN.el.isConnected) { anchorSave(); return; }
+      var d = AN.el.getBoundingClientRect().top - sc.getBoundingClientRect().top - AN.off;
+      if (Math.abs(d) >= 0.5) sc.scrollTop += d;
+      anchorSave(); // nouvelle taille de référence
+    }
+    function holdView() { if (C.stick) stickNow(); else anchorRestore(); }
     function toEnd(smooth) {
       if (focusing()) return;
       if (!C.isOpen) return;
@@ -2138,7 +2159,7 @@
       open(); C.focus = Date.now(); C.stick = false; var n = 0;
       (function tryIt() {
         var el = box.querySelector('.pc.pending');
-        if (el) { el.scrollIntoView({ block: 'center' }); $$('.pc.pending', box).forEach(function (c) { c.classList.remove('pc-flash'); void c.offsetWidth; c.classList.add('pc-flash'); }); }
+        if (el) { el.scrollIntoView({ block: 'center' }); anchorSave(); $$('.pc.pending', box).forEach(function (c) { c.classList.remove('pc-flash'); void c.offsetWidth; c.classList.add('pc-flash'); }); }
         if (++n < 14 && focusing()) setTimeout(tryIt, 400); else if (!el) { C.focus = 0; toEnd(false); toast('Aucune proposition en attente'); }
       })();
     }
@@ -2162,7 +2183,8 @@
     var lastTop = 0;
     sc.addEventListener('scroll', function () {
       var t = sc.scrollTop, up = t < lastTop - 1; lastTop = t;
-      if (nearBottom()) { if (!C.stick || C.unseen) { C.stick = true; C.unseen = false; setPill(); } }
+      if (!(AN && (AN.w !== sc.clientWidth || AN.h !== sc.clientHeight))) anchorSave(); // taille changée : le ResizeObserver rétablit l'ancre d'abord (un défilement dû au changement n'écrase pas l'ancre)
+      if (nearBottom(4)) { if (!C.stick || C.unseen) { C.stick = true; C.unseen = false; setPill(); } } // v111 : « en bas » = vraiment en bas (avant 70 px : un redimensionnement aspirait le fil vers le bas)
       if (up && userBusy() && C.focus && Date.now() - C.focus > 800) C.focus = 0; // Paul défile : on rend la main
       else if (up && userBusy() && C.stick) { C.stick = false; setPill(); } // décroché seulement par Paul
     }, { passive: true });
@@ -2170,9 +2192,9 @@
     sc.addEventListener('touchmove', function () { C.userAt = Date.now(); }, { passive: true });
     ['touchend', 'touchcancel'].forEach(function (ev) { sc.addEventListener(ev, function () { C.touching = false; C.userAt = Date.now(); }, { passive: true }); });
     sc.addEventListener('wheel', function () { C.userAt = Date.now(); }, { passive: true });
-    if (window.ResizeObserver) { var ro = new ResizeObserver(function () { stickNow(); }); ro.observe(box); ro.observe(sc); }
-    box.addEventListener('load', stickNow, true); // images chargées après coup
-    var lq = 0; function relayout() { if (lq) return; lq = requestAnimationFrame(function () { lq = 0; layout(); stickNow(); }); }
+    if (window.ResizeObserver) { var ro = new ResizeObserver(holdView); ro.observe(box); ro.observe(sc); } // v111 : bas collé OU ancre rétablie
+    box.addEventListener('load', holdView, true); // images chargées après coup
+    var lq = 0; function relayout() { if (lq) return; lq = requestAnimationFrame(function () { lq = 0; layout(); holdView(); }); }
     if (window.visualViewport) { visualViewport.addEventListener('resize', relayout); visualViewport.addEventListener('scroll', relayout); }
     window.addEventListener('resize', relayout);
     if (window.ResizeObserver) { var rl = new ResizeObserver(relayout); rl.observe($('.topbar')); rl.observe(comp); }
@@ -2680,14 +2702,14 @@
     function setCtx(c) { C.ctx = c; $('#ctx-chip').style.display = c ? 'flex' : 'none'; $('#ctx-text').textContent = c ? 'À propos de : ' + c : ''; }
     function open(ctx) {
       if (Wrapper.env && Wrapper.env.stt === 'whisper') Wrapper.send({ type: 'mic-preload' }); // dictée Whisper : préchargement du modèle
-      C.isOpen = true; $('#chat').classList.add('open'); setNew(false); if (C.unread) setUnread(C.unread); document.body.classList.add('chat-open'); $('#tab-coach').classList.add('on');
+      AN = null; C.isOpen = true; $('#chat').classList.add('open'); setNew(false); if (C.unread) setUnread(C.unread); document.body.classList.add('chat-open'); $('#tab-coach').classList.add('on');
       if (ctx) setCtx(ctx);
       pin(3500); C.touching = false; C.userAt = 0; layout(); toEnd(); hardEnd(1500); load().then(function () { if (C.stick || pinned()) { toEnd(false); hardEnd(800); } }); loadBrief(); schedule();
       if (!MOBILE.matches) setTimeout(function () { input.focus(); }, 50); // mobile : pas de clavier imposé
     }
     function close() {
       if (MOBILE.matches && C.isOpen) window.scrollTo(0, 0);
-      C.isOpen = false; pill.hidden = true; clearInterval(C.tick);
+      AN = null; C.isOpen = false; pill.hidden = true; clearInterval(C.tick);
       $('#chat').classList.remove('open'); document.body.classList.remove('chat-open'); $('#tab-coach').classList.remove('on');
     }
     // messages spontanés du coach non lus : pastille avec le nombre sur l'onglet Coach ; lus dès que le coach est ouvert
@@ -2779,7 +2801,8 @@
       function end() { if (!drag) return; drag = null; document.body.classList.remove('chat-resizing'); var r = chatEl.getBoundingClientRect(); setSize(r.width, r.height, true); }
       grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
       grip.addEventListener('dblclick', function () { setSize(null, null, true); });
-      window.addEventListener('resize', function () { if (!MOBILE.matches && chatEl.style.getPropertyValue('--cw')) { var r = chatEl.getBoundingClientRect(); setSize(r.width, r.height, false); } });
+      // v111 : plus de gel de la taille au redimensionnement de la fenêtre (setSize(getBoundingClientRect) écrasait --cw/--chh avec la taille réduite :
+      // la fenêtre ne retrouvait plus sa taille en agrandissant le navigateur) ; max-width / max-height du CSS suffisent à borner le panneau.
     })();
     window.__chat = { st: ST, C: C }; // v107 : inspection (tests)
     return { open: open, close: close, load: load, focusProps: focusProps };
