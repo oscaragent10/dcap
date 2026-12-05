@@ -2249,7 +2249,7 @@
       var nAssist = C.msgs.filter(function (m) { return m.role !== 'user'; }).length;
       if (!C.isOpen && nAssist > C.seen && C.seen) setNew(true);
       if (C.isOpen) C.seen = nAssist; else if (!C.seen) C.seen = nAssist;
-      render(); schedule();
+      render(); schedule(); briefForDebriefs_();
     }
     var briefPeek = false;
     function loadBrief(force) {
@@ -2522,10 +2522,21 @@
         (p ? propCard(p) : '') + (ac ? actCard(ac) : '') + qrBlock(m, m.msg_id === C.lastCoach) + copyBtn(m.text, m.msg_id || m.ts) + '</article>';
     }
     function debriefItem(a) {
+      if (a.kind === 'muscu') return debriefMuscuItem(a);
       return '<article class="cm dbc sp-' + (/trail/.test(a.type) ? 'trail' : a.type === 'course' ? 'race' : 'route') + '" data-k="d' + esc(a.activity_id) + '"><header><span class="who"><i class="dot"></i>Debrief</span><time>' + DOW[dowIdx(a.date)] + ' ' + dm(a.date) + (a.start_time ? ' · ' + esc(String(a.start_time).slice(0, 5)) : '') + '</time></header>' +
         '<div class="dbc-t">' + esc(a.name || TYPE_LBL[a.type] || 'Sortie') + '</div>' +
         '<div class="dbc-st"><span><b>' + n(a.distance_km, 1) + '</b>km</span><span><b>' + pace(a.avg_pace_s_km) + '</b>/km</span><span><b>' + (a.avg_hr || '–') + '</b>FC moy</span><span><b>' + (a.d_plus_m ? '+' + n(a.d_plus_m) : '–') + '</b>D+ m</span></div>' +
         '<div class="cmd dbc-x">' + md(a.text) + '</div><div class="dbc-f">' + (String(a.text).length > 170 ? '<button class="lnk mut" data-more>Lire tout</button>' : '<span></span>') + '<button class="lnk" data-go="' + esc(a.activity_id) + '">Voir la sortie ›</button></div></article>';
+    }
+    // v112 : carte « Debrief » muscu (orange) = même gabarit que la carte course (bleue) : séance au-dessus (durée, FC, séries, exercices faits), puis le commentaire du coach.
+    function debriefMuscuItem(a) {
+      var exs = (a.exs || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('');
+      return '<article class="cm dbc sp-dbmuscu" data-k="d' + esc(a.activity_id) + '"><header><span class="who"><i class="dot"></i>Debrief muscu</span><time>' + DOW[dowIdx(a.date)] + ' ' + dm(a.date) + (a.start_time ? ' · ' + esc(String(a.start_time).slice(0, 5)) : '') + '</time></header>' +
+        '<div class="dbc-t">' + esc(a.name || 'Muscu') + '</div>' +
+        '<div class="dbc-st"><span><b>' + (a.duration_s ? hm(a.duration_s) : '–') + '</b>durée</span><span><b>' + (a.avg_hr || '–') + '</b>FC moy</span><span><b>' + (a.sets || '–') + '</b>séries</span><span><b>' + ((a.exs || []).length || '–') + '</b>exos</span></div>' +
+        (exs ? '<ul class="dbc-ex">' + exs + '</ul>' : '') +
+        '<div class="cmd dbc-x">' + md(a.text) + '</div><div class="dbc-f">' + (String(a.text).length > 170 ? '<button class="lnk mut" data-more>Lire tout</button>' : '<span></span>') +
+        (a.strength_key || a.plan_id ? '<button class="lnk" data-gymgo="' + esc(a.plan_id && !/^free-/.test(a.plan_id) ? a.plan_id : '') + '" data-gymdate="' + esc(a.date) + '">Voir la séance ›</button>' : '') + '</div></article>';
     }
     function thinkItem() {
       var late = C.late = lateNow();
@@ -2539,31 +2550,45 @@
       return '<article class="cm welcome"><header><span class="who"><i class="dot"></i>Coach</span><time></time></header><div class="cmd"><p><b>Salut Paul.</b> Pose-moi une question sur ta semaine, ta dernière sortie ou ta prépa course.</p><p>Je peux aussi proposer des changements de plan : rien ne bouge tant que tu ne les as pas validés.</p></div></article>';
     }
     function normDebriefText_(s) { return String(s || '').trim().replace(/\s+/g, ' '); }
+    // v112 : un message du coach est le doublon d'une carte Debrief quand son texte est celui de la carte (égal ou préfixe, la carte est tronquée à 1500 car.)
+    // ET qu'il est sans tag, ou tagué debrief… (debrief, debrief-run, debrief-course, debrief-muscu : les tags réels du coach). Sans carte correspondante : le message reste affiché (rien n'est perdu).
+    function isDebriefTag_(tag) { return /^debrief/i.test(String(tag || '')); }
     function debriefDupOfCard_(m, cardNorms) {
-      if (m.role !== 'assistant' || m.proposal_id) return false;
+      if (m.role !== 'assistant' || m.proposal_id || m.action_id) return null;
       var tag = m.tag || '', tn = normDebriefText_(m.text);
-      if (!tn || (tag && tag !== 'debrief')) return false;
+      if (!tn || (tag && !isDebriefTag_(tag))) return null;
       for (var i = 0; i < cardNorms.length; i++) {
         var cn = cardNorms[i]; if (!cn) continue;
-        if (tag === 'debrief' && (tn === cn || tn.indexOf(cn) === 0 || cn.indexOf(tn) === 0)) return true;
-        if (!tag && tn === cn) return true;
+        if (tn === cn) return i;
+        if (isDebriefTag_(tag) && (tn.indexOf(cn) === 0 || cn.indexOf(tn) === 0)) return i;
       }
-      return false;
+      return null;
     }
     function timeline() {
-      var items = [];
-      // v110 : hide chat `tag:debrief` when the Debrief card already shows the same text.
-      var cardNorms = ((C.brief && C.brief.debriefs) || []).map(function (a) { return normDebriefText_(a.text); });
+      var items = [], cards = (C.brief && C.brief.debriefs) || [], cardNorms = cards.map(function (a) { return normDebriefText_(a.text); }), cardMsg = {};
       C.msgs.forEach(function (m) {
         if (m.role === 'system' && m.proposal_id) return; // la carte suffit
-        if (debriefDupOfCard_(m, cardNorms)) return;
+        var di = debriefDupOfCard_(m, cardNorms);
+        if (di !== null) { if (!cardMsg[di]) cardMsg[di] = m; return; } // doublon de la carte : masqué (la carte prend sa place dans le fil)
         items.push({ ts: String(m.ts || ''), ms: m._ms || 0, k: m._key || 'm|' + (m.msg_id || m.ts), m: m });
       });
       var shown = {}; C.msgs.forEach(function (m) { if (m.proposal_id) shown[m.proposal_id] = 1; });
-      ((C.brief && C.brief.debriefs) || []).forEach(function (a) { var dts = a.date + 'T' + (a.start_time || '12:00'); items.push({ ts: dts, ms: tsMs(dts) || 0, k: 'd|' + a.activity_id, d: a }); });
+      cards.forEach(function (a, i) {
+        var dm0 = cardMsg[i], dts = dm0 ? String(dm0.ts) : a.date + 'T' + (a.start_time || '12:00'); // carte à l'heure du message qu'elle remplace (sinon heure de la séance)
+        items.push({ ts: dts, ms: dm0 ? dm0._ms || tsMs(dts) || 0 : tsMs(dts) || 0, k: 'd|' + a.activity_id, d: a });
+      });
       items.sort(function (x, y) { return x.ms - y.ms; }); // v107 : instants réels (fuseaux compris), plus de tri de chaînes
       Object.keys(C.props).forEach(function (id) { var p = C.props[id]; if (!shown[id] && (p.status === 'pending' || C.just === id)) items.push({ ts: '', k: 'p|' + id, p: p }); });
       return items;
+    }
+    // v112 : message debrief… sans carte (brief pas encore rechargé) → recharge le brief tout de suite (puis une fois 10 s plus tard), pour que la carte apparaisse sans attendre
+    function briefForDebriefs_() {
+      var cards = (C.brief && C.brief.debriefs) || [], norms = cards.map(function (a) { return normDebriefText_(a.text); }), now = false; C.dAsk = C.dAsk || {};
+      C.msgs.forEach(function (m) {
+        if (m.role !== 'assistant' || !isDebriefTag_(m.tag) || !m.msg_id || (m._ms || 0) < Date.now() - 3 * 86400000 || debriefDupOfCard_(m, norms) !== null) return;
+        if (C.dAsk[m.msg_id]) return; C.dAsk[m.msg_id] = 1; now = true;
+      });
+      if (now) { loadBrief(true); setTimeout(function () { var cs = (C.brief && C.brief.debriefs) || [], nn = cs.map(function (a) { return normDebriefText_(a.text); }); if (C.msgs.some(function (m) { return m.role === 'assistant' && isDebriefTag_(m.tag) && (m._ms || 0) > Date.now() - 3 * 86400000 && debriefDupOfCard_(m, nn) === null; })) loadBrief(true); }, 10000); } // 2e essai à 10 s si la carte manque encore
     }
     // Rendu incrémental (v40) : chaque élément du fil a une clé ; on ne remplace que ceux qui ont changé,
     // on ajoute les nouveaux à leur place et on retire les disparus — jamais de remise à zéro de la liste (pas de flash, défilement stable).
@@ -2658,6 +2683,7 @@
       else if (b.hasAttribute('data-copy')) copyText(C.copyT[b.getAttribute('data-copy')] || '', b);
       else if (b.hasAttribute('data-more')) { var c = b.closest('.dbc'); c.classList.toggle('open'); b.textContent = c.classList.contains('open') ? 'Réduire' : 'Lire tout'; }
       else if (b.hasAttribute('data-go')) go('detail', { id: b.getAttribute('data-go') });
+      else if (b.hasAttribute('data-gymgo')) go('gym', { plan_id: b.getAttribute('data-gymgo') || null, date: b.getAttribute('data-gymdate') || null });
     });
     if ($('#cstrip')) $('#cstrip').addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
