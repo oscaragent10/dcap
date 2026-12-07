@@ -2550,25 +2550,82 @@
       return '<article class="cm welcome"><header><span class="who"><i class="dot"></i>Coach</span><time></time></header><div class="cmd"><p><b>Salut Paul.</b> Pose-moi une question sur ta semaine, ta dernière sortie ou ta prépa course.</p><p>Je peux aussi proposer des changements de plan : rien ne bouge tant que tu ne les as pas validés.</p></div></article>';
     }
     function normDebriefText_(s) { return String(s || '').trim().replace(/\s+/g, ' '); }
-    // v112 : un message du coach est le doublon d'une carte Debrief quand son texte est celui de la carte (égal ou préfixe, la carte est tronquée à 1500 car.)
-    // ET qu'il est sans tag, ou tagué debrief… (debrief, debrief-run, debrief-course, debrief-muscu : les tags réels du coach). Sans carte correspondante : le message reste affiché (rien n'est perdu).
     function isDebriefTag_(tag) { return /^debrief/i.test(String(tag || '')); }
-    function debriefDupOfCard_(m, cardNorms) {
+    function debriefCardKind_(a) { return a && a.kind === 'muscu' ? 'muscu' : 'run'; }
+    function debriefMsgKind_(tag) {
+      tag = String(tag || '');
+      if (/muscu/i.test(tag)) return 'muscu';
+      if (/run|course/i.test(tag)) return 'run';
+      return '';
+    }
+    function debriefCardMs_(a) { return tsMs((a.date || '') + 'T' + (a.start_time || '12:00')) || 0; }
+    function debriefMsgId_(m) { return String(m.activity_id || m.activityId || m.debrief_id || m.strength_key || ''); }
+    function debriefTokens_(s) {
+      return normDebriefText_(s).toLowerCase().replace(/[^a-z0-9àâäéèêëïîôùûüçœ]+/gi, ' ').trim().split(/\s+/).filter(function (w) { return w.length > 1 && !/^\d+$/.test(w); });
+    }
+    function debriefSim_(a, b) {
+      var ta = debriefTokens_(a), tb = debriefTokens_(b), i, n = 0, seen = {};
+      if (!ta.length || !tb.length) return 0;
+      for (i = 0; i < ta.length; i++) seen[ta[i]] = 1;
+      for (i = 0; i < tb.length; i++) if (seen[tb[i]]) n++;
+      return n / Math.min(ta.length, tb.length);
+    }
+    // v113 : un message debrief* est le doublon d'une carte dès qu'il parle de la même séance, même si le texte a été un peu corrigé
+    // (ex. « 4:27 » vs « 3:27 (descente) »). Ordre : id d'activité / clé muscu si présent ; texte égal ou préfixe ;
+    // date + type (course ou muscu) dans une fenêtre de 20 h ; similarité forte du texte en dernier recours.
+    // Sans tag debrief*, seulement id / texte exact / similarité forte (pas de rapprochement par date). Sans carte : le message reste visible.
+    function debriefDupOfCard_(m, cards) {
       if (m.role !== 'assistant' || m.proposal_id || m.action_id) return null;
       var tag = m.tag || '', tn = normDebriefText_(m.text);
       if (!tn || (tag && !isDebriefTag_(tag))) return null;
-      for (var i = 0; i < cardNorms.length; i++) {
-        var cn = cardNorms[i]; if (!cn) continue;
-        if (tn === cn) return i;
-        if (isDebriefTag_(tag) && (tn.indexOf(cn) === 0 || cn.indexOf(tn) === 0)) return i;
+      var mid = debriefMsgId_(m), i, a, cn, kind = debriefMsgKind_(tag), tagged = isDebriefTag_(tag);
+      if (mid) {
+        for (i = 0; i < cards.length; i++) {
+          a = cards[i]; if (!a) continue;
+          if (String(a.activity_id || '') === mid || String(a.strength_key || '') === mid) return i;
+        }
       }
+      for (i = 0; i < cards.length; i++) {
+        cn = normDebriefText_(cards[i] && cards[i].text);
+        if (!cn) continue;
+        if (tn === cn) return i;
+        if (tagged && (tn.indexOf(cn) === 0 || cn.indexOf(tn) === 0)) return i;
+      }
+      if (tagged) {
+        var msgMs = m._ms || tsMs(m.ts) || 0, cands = [];
+        if (msgMs) {
+          for (i = 0; i < cards.length; i++) {
+            a = cards[i]; if (!a) continue;
+            if (kind && debriefCardKind_(a) !== kind) continue;
+            var cms = debriefCardMs_(a); if (!cms) continue;
+            if (cms < msgMs - 20 * 3600000 || cms > msgMs + 20 * 60000) continue;
+            cands.push({ i: i, cms: cms, gap: msgMs - cms, sim: debriefSim_(tn, a.text) });
+          }
+        }
+        if (cands.length === 1) { if (cands[0].sim >= 0.5) return cands[0].i; }
+        else if (cands.length > 1) {
+          var bySim = cands.slice().sort(function (x, y) { return y.sim - x.sim || x.gap - y.gap; });
+          if (bySim[0].sim >= 0.9 && bySim[0].sim >= (bySim[1].sim || 0) + 0.04) return bySim[0].i;
+          var byGap = cands.filter(function (c) { return c.gap >= -20 * 60000 && c.sim >= 0.5; }).sort(function (x, y) { return x.gap - y.gap; });
+          if (byGap.length && (byGap.length === 1 || byGap[1].gap - byGap[0].gap >= 45 * 60000)) return byGap[0].i;
+        }
+      }
+      var best = -1, bestSim = 0, second = 0;
+      for (i = 0; i < cards.length; i++) {
+        a = cards[i]; if (!a || !a.text) continue;
+        if (kind && debriefCardKind_(a) !== kind) continue;
+        var sm = debriefSim_(tn, a.text);
+        if (sm > bestSim) { second = bestSim; bestSim = sm; best = i; }
+        else if (sm > second) second = sm;
+      }
+      if (best >= 0 && bestSim >= 0.92 && bestSim >= second + 0.04) return best;
       return null;
     }
     function timeline() {
-      var items = [], cards = (C.brief && C.brief.debriefs) || [], cardNorms = cards.map(function (a) { return normDebriefText_(a.text); }), cardMsg = {};
+      var items = [], cards = (C.brief && C.brief.debriefs) || [], cardMsg = {};
       C.msgs.forEach(function (m) {
         if (m.role === 'system' && m.proposal_id) return; // la carte suffit
-        var di = debriefDupOfCard_(m, cardNorms);
+        var di = debriefDupOfCard_(m, cards);
         if (di !== null) { if (!cardMsg[di]) cardMsg[di] = m; return; } // doublon de la carte : masqué (la carte prend sa place dans le fil)
         items.push({ ts: String(m.ts || ''), ms: m._ms || 0, k: m._key || 'm|' + (m.msg_id || m.ts), m: m });
       });
@@ -2583,12 +2640,12 @@
     }
     // v112 : message debrief… sans carte (brief pas encore rechargé) → recharge le brief tout de suite (puis une fois 10 s plus tard), pour que la carte apparaisse sans attendre
     function briefForDebriefs_() {
-      var cards = (C.brief && C.brief.debriefs) || [], norms = cards.map(function (a) { return normDebriefText_(a.text); }), now = false; C.dAsk = C.dAsk || {};
+      var cards = (C.brief && C.brief.debriefs) || [], now = false; C.dAsk = C.dAsk || {};
       C.msgs.forEach(function (m) {
-        if (m.role !== 'assistant' || !isDebriefTag_(m.tag) || !m.msg_id || (m._ms || 0) < Date.now() - 3 * 86400000 || debriefDupOfCard_(m, norms) !== null) return;
+        if (m.role !== 'assistant' || !isDebriefTag_(m.tag) || !m.msg_id || (m._ms || 0) < Date.now() - 3 * 86400000 || debriefDupOfCard_(m, cards) !== null) return;
         if (C.dAsk[m.msg_id]) return; C.dAsk[m.msg_id] = 1; now = true;
       });
-      if (now) { loadBrief(true); setTimeout(function () { var cs = (C.brief && C.brief.debriefs) || [], nn = cs.map(function (a) { return normDebriefText_(a.text); }); if (C.msgs.some(function (m) { return m.role === 'assistant' && isDebriefTag_(m.tag) && (m._ms || 0) > Date.now() - 3 * 86400000 && debriefDupOfCard_(m, nn) === null; })) loadBrief(true); }, 10000); } // 2e essai à 10 s si la carte manque encore
+      if (now) { loadBrief(true); setTimeout(function () { var cs = (C.brief && C.brief.debriefs) || []; if (C.msgs.some(function (m) { return m.role === 'assistant' && isDebriefTag_(m.tag) && (m._ms || 0) > Date.now() - 3 * 86400000 && debriefDupOfCard_(m, cs) === null; })) loadBrief(true); }, 10000); } // 2e essai à 10 s si la carte manque encore
     }
     // Rendu incrémental (v40) : chaque élément du fil a une clé ; on ne remplace que ceux qui ont changé,
     // on ajoute les nouveaux à leur place et on retire les disparus — jamais de remise à zéro de la liste (pas de flash, défilement stable).
