@@ -1830,6 +1830,175 @@
     $('#view').innerHTML = h;
     $('#back').onclick = function () { go(S.from || 'week'); };
   }
+  // ------------------------------------------------------------------ v114 : TOURS (laps Garmin) d'une sortie
+  var LAPK = { wu: { l: 'Échauffement', s: 'Échauf.', c: '#E8A830' }, work: { l: 'Fractionné', s: 'Fract.', c: '#D64545' }, rec: { l: 'Récup', s: 'Récup', c: '#3DBB6A' },
+    cd: { l: 'Retour au calme', s: 'Calme', c: '#6E97CC' }, run: { l: 'Course', s: 'Course', c: '#4A4F4C' } };
+  var LAPK_ORDER = ['wu', 'work', 'rec', 'cd', 'run'];
+  function lapPace(l) { return l && l.d > 5 && l.t ? l.t / l.d * 1000 : null; }
+  function lapDist(m) { m = +m || 0; return m < 1000 ? n(m) + '<small> m</small>' : n(m / 1000, 2) + '<small> km</small>'; }
+  function lapDistTxt(m) { m = +m || 0; return m < 1000 ? n(m) + ' m' : n(m / 1000, 2).replace(/,?0+$/, '') + ' km'; }
+  /** Agrège des tours : distance, temps, allure, FC moyenne pondérée par le temps, FC max, D+/D-. */
+  function lapAgg(ls) {
+    var d = 0, t = 0, hrT = 0, hrS = 0, hrx = 0, up = 0, dn = 0, cadS = 0, cadT = 0;
+    ls.forEach(function (l) { d += +l.d || 0; t += +l.t || 0; if (l.hr) { hrS += l.hr * l.t; hrT += +l.t; } if (l.hrx > hrx) hrx = l.hrx; up += +l.up || 0; dn += +l.dn || 0; if (l.cad) { cadS += l.cad * l.t; cadT += +l.t; } });
+    return { n: ls.length, d: d, t: t, p: d > 5 ? t / d * 1000 : null, hr: hrT ? hrS / hrT : null, hrx: hrx || null, up: up, dn: dn, cad: cadT ? cadS / cadT : null };
+  }
+  /** Répétitions de travail : tours « work » consécutifs de la même étape (ex. 6' coupé en 1 km + 311 m) = 1 répétition. */
+  function lapReps(laps) {
+    var by = {}, out = [];
+    laps.forEach(function (l) { if (l.k === 'work') { var r = l.rep || l.n; if (!by[r]) { by[r] = []; out.push(r); } by[r].push(l); } });
+    var reps = out.map(function (r, i) { var a = lapAgg(by[r]); a.i = i + 1; a.laps = by[r].map(function (l) { return l.n; }); return a; });
+    // une seule répétition (ex. test 5 km) : la constance se lit tour par tour
+    if (reps.length < 2) reps = laps.filter(function (l) { return l.k === 'work'; }).map(function (l, i) { var a = lapAgg([l]); a.i = i + 1; a.laps = [l.n]; return a; });
+    return reps;
+  }
+  function lapStats(laps) {
+    var kinds = {}, reps = lapReps(laps);
+    LAPK_ORDER.forEach(function (k) { var ls = laps.filter(function (l) { return l.k === k; }); if (ls.length) kinds[k] = lapAgg(ls); });
+    var w = null;
+    if (reps.length) {
+      var ps = reps.map(function (r) { return r.p; }).filter(Boolean), mean = ps.reduce(function (a, b) { return a + b; }, 0) / (ps.length || 1);
+      var sd = Math.sqrt(ps.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / (ps.length || 1));
+      var best = reps.slice().sort(function (a, b) { return a.p - b.p; })[0], worst = reps.slice().sort(function (a, b) { return b.p - a.p; })[0];
+      var f = reps[0], z = reps[reps.length - 1];
+      w = { reps: reps, mean: mean, sd: sd, cv: mean ? sd / mean * 100 : null, best: best, worst: worst, first: f, last: z,
+        dp: f.p && z.p ? z.p - f.p : null, dhr: f.hr && z.hr ? z.hr - f.hr : null, d: reps.reduce(function (a, r) { return a + r.d; }, 0) };
+    }
+    return { kinds: kinds, work: w, reps: reps };
+  }
+  /** Séance structurée (Tours par défaut) : du fractionné, ou des tours manuels non kilométriques. */
+  function lapStructured(laps) {
+    if (!laps || laps.length < 2) return false;
+    if (laps.some(function (l) { return l.k === 'work'; })) return true;
+    return laps.slice(0, -1).filter(function (l) { return Math.abs((+l.d || 0) - 1000) > 5; }).length >= 2;
+  }
+  function regLabel(cv) { return cv === null ? '–' : cv < 1.5 ? 'très régulier' : cv < 3 ? 'régulier' : cv < 5 ? 'assez régulier' : 'irrégulier'; }
+  function sgn(x, d) { return (x > 0 ? '+' : x < 0 ? '−' : '±') + n(Math.abs(x), d || 0); }
+  function workTitle(laps, w) {
+    if (!w || !w.reps.length) return '';
+    var ds = w.reps.map(function (r) { return Math.round(r.d / 50) * 50; }), same = ds.every(function (x) { return Math.abs(x - ds[0]) <= 50; });
+    return same ? w.reps.length + ' × ' + lapDistTxt(ds[0]) : w.reps.length + ' rép.';
+  }
+  function renderLaps(d) {
+    var L = d.laps, laps = L.laps, st = lapStats(laps), w = st.work, prev = d.laps_prev, pst = prev && prev.laps ? lapStats(prev.laps) : null;
+    var f = S.lapF || 'all', srt = S.lapSort || 'n', tot = laps.reduce(function (a, l) { return a + (+l.t || 0); }, 0) || 1;
+    var h = '<div class="lp">';
+    // bande de séance : chaque tour proportionnel à sa durée, couleur = type
+    h += '<div class="card lp-head"><div class="lp-ttl"><b>' + esc(L.workout || d.activity.name || 'Séance') + '</b>' + (w ? '<span class="lp-sub">' + workTitle(laps, w) + ' · ' + lapDistTxt(w.d) + ' de travail</span>' : '') + '</div>' +
+      '<div class="lp-strip" role="img" aria-label="Déroulé de la séance">' + laps.map(function (l) { return '<i data-lap="' + l.n + '" class="lk-' + l.k + (f !== 'all' && l.k !== f ? ' dim' : '') + '" style="flex:' + Math.max(0.6, (+l.t || 0) / tot * 100).toFixed(2) + '" title="' + l.n + ' · ' + LAPK[l.k].l + ' · ' + lapDistTxt(l.d) + ' · ' + pace(lapPace(l)) + '"></i>'; }).join('') + '</div>' +
+      '<div class="lp-leg">' + LAPK_ORDER.filter(function (k) { return st.kinds[k]; }).map(function (k) { return '<span><i class="lk-' + k + '"></i>' + LAPK[k].l + '</span>'; }).join('') + '</div></div>';
+    // cartes de moyennes par type (travail en premier, plus large)
+    var cards = (st.kinds.work ? ['work'] : []).concat(LAPK_ORDER.filter(function (k) { return k !== 'work' && st.kinds[k]; }));
+    h += '<div class="lp-cards">' + cards.map(function (k) {
+      var a = st.kinds[k], c = '<div class="lp-card lk-b-' + k + (k === 'work' ? ' wide' : '') + '" data-kf="' + k + '" role="button" tabindex="0"><div class="mono-label"><i class="lk-' + k + '"></i>' + LAPK[k].l + ' · ' + a.n + '</div>' +
+        '<div class="lp-big">' + pace(a.p) + '<small>/km</small></div><div class="lp-meta"><span>' + lapDistTxt(a.d) + '</span><span>' + dur(a.t) + '</span><span>FC ' + n(a.hr) + (a.hrx ? '<small>/' + n(a.hrx) + '</small>' : '') + '</span>' + (a.cad ? '<span>' + n(a.cad) + ' ppm</span>' : '') + '</div>';
+      if (k === 'work' && w && w.reps.length > 1) {
+        c += '<div class="lp-kpis">' +
+          '<div><span class="mono-label">1re → dernière</span><b>' + pace(w.first.p) + ' → ' + pace(w.last.p) + '</b><em class="' + (w.dp <= 0 ? 'good' : w.dp > 5 ? 'bad' : '') + '">' + sgn(w.dp) + ' s/km</em></div>' +
+          '<div><span class="mono-label">Régularité</span><b>±' + n(w.sd) + ' s</b><em>' + regLabel(w.cv) + ' (' + n(w.cv, 1) + ' %)</em></div>' +
+          '<div><span class="mono-label">Meilleure rép.</span><b>' + pace(w.best.p) + '</b><em>rép. ' + w.best.i + ' · FC ' + n(w.best.hr) + '</em></div>' +
+          '<div><span class="mono-label">Dérive FC</span><b>' + (w.dhr === null ? '–' : sgn(w.dhr) + ' bpm') + '</b><em>' + n(w.first.hr) + ' → ' + n(w.last.hr) + '</em></div></div>';
+      }
+      return c + '</div>';
+    }).join('') + '</div>';
+    // comparaison avec la dernière séance du même type
+    if (w && pst && pst.work) {
+      var pw = pst.work, dp = w.mean && pw.mean ? (st.kinds.work.p - pst.kinds.work.p) : null, dh = st.kinds.work.hr && pst.kinds.work.hr ? st.kinds.work.hr - pst.kinds.work.hr : null;
+      h += '<div class="card lp-cmp"><div class="mono-label">Comparé à ' + esc(prev.workout || prev.name) + ' · ' + dayLabel(prev.date) + '</div><div class="lp-cmp-g">' +
+        '<div><span>Allure travail</span><b>' + pace(st.kinds.work.p) + '</b><em class="' + (dp < 0 ? 'good' : dp > 0 ? 'bad' : '') + '">' + (dp === null ? '' : sgn(dp) + ' s/km') + '</em><small>avant ' + pace(pst.kinds.work.p) + '</small></div>' +
+        '<div><span>FC travail</span><b>' + n(st.kinds.work.hr) + '</b><em class="' + (dh < 0 ? 'good' : dh > 2 ? 'bad' : '') + '">' + (dh === null ? '' : sgn(dh) + ' bpm') + '</em><small>avant ' + n(pst.kinds.work.hr) + '</small></div>' +
+        '<div><span>Volume travail</span><b>' + lapDistTxt(w.d) + '</b><em>' + workTitle(laps, w) + '</em><small>avant ' + lapDistTxt(pw.d) + ' · ' + workTitle(prev.laps, pw) + '</small></div>' +
+        '<div><span>Régularité</span><b>±' + n(w.sd) + ' s</b><em class="' + (w.sd < pw.sd ? 'good' : w.sd > pw.sd + 1 ? 'bad' : '') + '">' + regLabel(w.cv) + '</em><small>avant ±' + n(pw.sd) + ' s</small></div></div></div>';
+    }
+    // filtres + tri
+    var cnt = function (k) { return laps.filter(function (l) { return l.k === k; }).length; };
+    h += '<div class="lp-tools"><div class="lp-chips" role="tablist">' + ['all'].concat(LAPK_ORDER.filter(function (k) { return st.kinds[k]; })).map(function (k) {
+      return '<button class="lp-chip' + (f === k ? ' on' : '') + '" data-lf="' + k + '">' + (k === 'all' ? 'Tous' : '<i class="lk-' + k + '"></i>' + LAPK[k].s) + '<small>' + (k === 'all' ? laps.length : cnt(k)) + '</small></button>';
+    }).join('') + '</div><div class="seg lp-sort"><button data-ls="n" class="' + (srt === 'n' ? 'on' : '') + '">Ordre</button><button data-ls="pace" class="' + (srt === 'pace' ? 'on' : '') + '">Allure</button><button data-ls="hr" class="' + (srt === 'hr' ? 'on' : '') + '">FC</button></div></div>';
+    // graphique allure / FC par tour
+    h += '<div class="card lp-chart"><div class="mono-label lp-ct">Allure par circuit <span class="muted">· barres = allure (plus haut = plus vite) · ligne = FC moy.</span></div><div class="lp-cv"><canvas id="lpBars"></canvas></div></div>';
+    // tableau
+    var rows = laps.filter(function (l) { return f === 'all' || l.k === f; }).slice();
+    if (srt === 'pace') rows.sort(function (a, b) { return (lapPace(a) || 9e9) - (lapPace(b) || 9e9); });
+    if (srt === 'hr') rows.sort(function (a, b) { return (b.hr || 0) - (a.hr || 0); });
+    var hasCad = laps.some(function (l) { return l.cad; }), hasPw = laps.some(function (l) { return l.pw; });
+    var mp = rows.map(lapPace).filter(Boolean), pmin = Math.min.apply(null, mp), pmax = Math.max.apply(null, mp);
+    h += '<div class="card" style="overflow-x:auto"><table class="tbl lp-tbl"><thead><tr><th>N°</th><th>Type</th><th>Dist.</th><th>Temps</th><th>Allure</th><th>FC</th><th class="opt">FC max</th><th class="opt-m">D+/D-</th>' + (hasCad ? '<th class="opt">Cad.</th>' : '') + (hasPw ? '<th class="opt">W</th>' : '') + '</tr></thead><tbody>';
+    rows.forEach(function (l) {
+      var p = lapPace(l), wd = pmax > pmin && p ? 25 + 75 * (pmax - p) / (pmax - pmin) : 60;
+      h += '<tr data-lap="' + l.n + '" class="lr-' + l.k + '"><td><b>' + l.n + '</b>' + (l.k === 'work' && l.rep ? '<span class="lp-rep">R' + l.rep + '</span>' : '') + '</td><td><span class="lp-tag lk-b-' + l.k + '"><i class="lk-' + l.k + '"></i>' + LAPK[l.k].s + '</span></td><td>' + lapDist(l.d) + '</td><td>' + dur(l.t) + '</td>' +
+        '<td class="pace-cell"><b>' + pace(p) + '</b><i style="width:' + Math.round(wd * 0.42) + '%;background:' + LAPK[l.k].c + '"></i></td><td>' + n(l.hr) + '<small class="opt-x">/' + n(l.hrx) + '</small></td><td class="opt">' + n(l.hrx) + '</td>' +
+        '<td class="opt-m"><span style="color:#2E9A55">+' + n(l.up || 0) + '</span> <span style="color:#C8442F">−' + n(l.dn || 0) + '</span></td>' + (hasCad ? '<td class="opt">' + n(l.cad) + '</td>' : '') + (hasPw ? '<td class="opt">' + n(l.pw) + '</td>' : '') + '</tr>';
+    });
+    var ag = lapAgg(rows);
+    h += '</tbody><tfoot><tr><td colspan="2">' + (f === 'all' ? 'Total' : 'Moy. ' + LAPK[f].s.toLowerCase()) + '</td><td>' + lapDist(ag.d) + '</td><td>' + dur(ag.t) + '</td><td><b>' + pace(ag.p) + '</b></td><td>' + n(ag.hr) + '<small class="opt-x">/' + n(ag.hrx) + '</small></td><td class="opt">' + n(ag.hrx) + '</td><td class="opt-m">+' + n(ag.up) + ' −' + n(ag.dn) + '</td>' + (hasCad ? '<td class="opt">' + n(ag.cad) + '</td>' : '') + (hasPw ? '<td class="opt"></td>' : '') + '</tr></tfoot></table></div>';
+    // constance des répétitions
+    if (w && w.reps.length > 1) h += '<div class="card lp-chart"><div class="mono-label lp-ct">Constance des répétitions <span class="muted">· écart à la moyenne (' + pace(w.mean) + '/km)' + (pst && pst.work ? ' · pointillés = ' + dm(prev.date) : '') + '</span></div><div class="lp-cv sm"><canvas id="lpReps"></canvas></div></div>';
+    return h + '</div>';
+  }
+  function drawLaps(d) {
+    if (!window.Chart) return;
+    chartDefaults();
+    (S.lapCharts || []).forEach(function (c) { try { c.destroy(); } catch (e) {} }); S.lapCharts = [];
+    var laps = d.laps.laps, f = S.lapF || 'all', vis = laps.filter(function (l) { return f === 'all' || l.k === f; });
+    var ps = vis.map(lapPace).filter(Boolean); if (!ps.length) return;
+    var lo = Math.min.apply(null, ps), hi = Math.max.apply(null, ps), pad = Math.max(10, (hi - lo) * 0.1), stp = hi - lo > 150 ? 60 : hi - lo > 50 ? 30 : 15, base = Math.ceil((hi + pad) / stp) * stp, top = Math.max(0, Math.floor((lo - pad) / stp) * stp);
+    var hrs = vis.map(function (l) { return l.hr || null; });
+    var tip = { callbacks: { title: function (it) { var l = vis[it[0].dataIndex]; return 'Circuit ' + l.n + ' · ' + LAPK[l.k].l; },
+      label: function (it) { var l = vis[it.dataIndex]; return it.datasetIndex === 0 ? lapDistTxt(l.d) + ' en ' + dur(l.t) + ' · ' + pace(lapPace(l)) + '/km' : 'FC ' + n(l.hr) + ' (max ' + n(l.hrx) + ')'; } } };
+    var el = $('#lpBars');
+    if (el) S.lapCharts.push(new Chart(el, {
+      data: { labels: vis.map(function (l) { return l.k === 'work' && l.rep ? 'R' + l.rep : String(l.n); }), datasets: [
+        { type: 'bar', label: 'Allure', data: vis.map(function (l) { var p = lapPace(l); return p ? [base, p] : null; }), backgroundColor: vis.map(function (l) { return rgba(LAPK[l.k].c, 0.85); }), borderColor: vis.map(function (l) { return LAPK[l.k].c; }), borderWidth: 1, borderRadius: 3, borderSkipped: false, yAxisID: 'y', categoryPercentage: 0.86, barPercentage: 0.94 },
+        { type: 'line', label: 'FC', data: hrs, borderColor: '#1F2422', backgroundColor: '#fff', borderWidth: 1.5, pointRadius: 2.5, pointBorderWidth: 1.2, tension: 0.25, yAxisID: 'y2', spanGaps: true }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: { duration: 350 }, interaction: { mode: 'index', intersect: false },
+        scales: { x: { grid: { display: false }, ticks: { autoSkip: true, maxRotation: 0, font: { size: 10 } } },
+          y: { reverse: true, min: top, max: base, grid: { color: '#ECE6DA' }, ticks: { stepSize: stp, callback: function (v) { return pace(v); }, maxTicksLimit: 7 } },
+          y2: { position: 'right', grid: { display: false }, ticks: { maxTicksLimit: 5 }, suggestedMin: Math.min.apply(null, hrs.filter(Boolean).concat([200])) - 8 } },
+        plugins: { legend: { display: false }, tooltip: tip } } }));
+    var st = lapStats(laps), w = st.work, el2 = $('#lpReps');
+    if (el2 && w && w.reps.length > 1) {
+      var prev = d.laps_prev && d.laps_prev.laps ? lapStats(d.laps_prev.laps).work : null;
+      var labels = w.reps.map(function (r) { return 'R' + r.i; }); if (prev) for (var i = labels.length; i < prev.reps.length; i++) labels.push('R' + (i + 1));
+      var dev = w.reps.map(function (r) { return r.p ? Math.round((r.p - w.mean) * 10) / 10 : null; });
+      var ds = [{ type: 'bar', label: 'Écart', data: dev, backgroundColor: dev.map(function (x) { return x <= 0 ? rgba('#3DBB6A', .85) : rgba('#D64545', .8); }), borderRadius: 3, yAxisID: 'y', barPercentage: 0.7 },
+        { type: 'line', label: 'FC', data: w.reps.map(function (r) { return r.hr ? Math.round(r.hr) : null; }), borderColor: '#1F2422', borderWidth: 1.4, pointRadius: 2.5, tension: 0.25, yAxisID: 'y2' }];
+      if (prev) ds.push({ type: 'line', label: dm(d.laps_prev.date), data: prev.reps.map(function (r) { return r.p ? Math.round((r.p - w.mean) * 10) / 10 : null; }), borderColor: '#7C7A72', borderDash: [4, 3], borderWidth: 1.3, pointRadius: 2, pointStyle: 'rectRot', yAxisID: 'y', spanGaps: true });
+      var m = Math.ceil(Math.max(4, Math.max.apply(null, ds[0].data.concat(prev ? ds[2].data : []).map(function (x) { return Math.abs(x || 0); })) * 1.15) / 5) * 5;
+      S.lapCharts.push(new Chart(el2, { data: { labels: labels, datasets: ds },
+        options: { responsive: true, maintainAspectRatio: false, animation: { duration: 350 }, interaction: { mode: 'index', intersect: false },
+          scales: { x: { grid: { display: false } }, y: { reverse: true, min: -m, max: m, grid: { color: function (c) { return c.tick && c.tick.value === 0 ? '#1F2422' : '#ECE6DA'; } }, ticks: { stepSize: m > 15 ? 10 : 5, callback: function (v) { return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v)) + ' s'; } } },
+            y2: { position: 'right', grid: { display: false }, ticks: { maxTicksLimit: 4 } } },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: function (it) {
+            if (it.datasetIndex === 1) return 'FC ' + it.raw;
+            var r = (it.datasetIndex === 0 ? w.reps : prev.reps)[it.dataIndex]; return r ? (it.datasetIndex === 2 ? dm(d.laps_prev.date) + ' : ' : '') + pace(r.p) + '/km (' + sgn(it.raw, 1) + ' s) · ' + lapDistTxt(r.d) : '';
+          } } } } } }));
+    }
+    S.lapCharts.forEach(function (c) { S.charts.push(c); });
+  }
+  function bindLaps(d) {
+    var box = $('#lpPane'); if (!box) return;
+    var rer = function () { box.innerHTML = renderLaps(d); bindLaps(d); drawLaps(d); };
+    $$('[data-lf]', box).forEach(function (b) { b.onclick = function () { S.lapF = b.getAttribute('data-lf'); rer(); }; });
+    $$('[data-kf]', box).forEach(function (b) { b.onclick = function () { var k = b.getAttribute('data-kf'); S.lapF = S.lapF === k ? 'all' : k; rer(); }; });
+    $$('[data-ls]', box).forEach(function (b) { b.onclick = function () { S.lapSort = b.getAttribute('data-ls'); rer(); }; });
+    $$('.lp-strip [data-lap]', box).forEach(function (b) { b.onclick = function () { var tr = $('.lp-tbl tr[data-lap="' + b.getAttribute('data-lap') + '"]', box);
+      if (!tr) { S.lapF = 'all'; rer(); tr = $('.lp-tbl tr[data-lap="' + b.getAttribute('data-lap') + '"]', box); }
+      if (tr) { tr.scrollIntoView({ block: 'center', behavior: 'smooth' }); tr.classList.remove('flash'); void tr.offsetWidth; tr.classList.add('flash'); } }; });
+  }
+  /** Bandes « fractionné » sur le profil d'altitude (distances des tours Garmin). */
+  var lapBands = {
+    id: 'lapBands',
+    afterDatasetsDraw: function (chart) {
+      var B = chart.$laps; if (!B || !B.length) return;
+      var c = chart.ctx, a = chart.chartArea, x = chart.scales.x;
+      c.save(); c.beginPath(); c.rect(a.left, a.top, a.right - a.left, a.bottom - a.top); c.clip();
+      B.forEach(function (b) { var x0 = x.getPixelForValue(b[0]), x1 = x.getPixelForValue(b[1]);
+        if (b[2] === 'work') { c.fillStyle = rgba(LAPK.work.c, 0.13); c.fillRect(x0, a.top, Math.max(1, x1 - x0), a.bottom - a.top); }
+        c.fillStyle = LAPK[b[2]].c; c.fillRect(x0, a.top, Math.max(1, x1 - x0 - 1), 5); });
+      c.restore();
+    }
+  };
   function renderDetail(d) {
     if (d.sport) return renderSportDetail(d);
     var a = d.activity, sp = d.splits, tr = d.track;
@@ -1848,8 +2017,14 @@
     h += '<div class="detail-tail"><div class="dbf"><div class="sec"><h2><span class="n">✎</span>Debrief</h2><div class="right"><span class="mono-label" title="Valeur Garmin (lecture seule)">RPE ' + (a.rpe ? '<b class="rpe-v">' + esc(a.rpe) + '</b>/10' : '–') + '</span></div></div>';
     h += '<div class="panel"><div class="ttl">' + (d.debrief.from_coach ? 'Debrief coach' : d.debrief.auto ? 'Résumé auto · en attente du debrief coach' : 'Notes') + '</div><div class="debrief cmd">' +
       (mdRender ? mdRender(String(d.debrief.text).replace(/^\[Coach\]\s*/, '')) : esc(String(d.debrief.text).replace(/^\[Coach\]\s*/, ''))) + '</div></div></div>';
-    // Splits
-    h += '<div class="spl"><div class="sec"><h2><span class="n">≡</span>Splits</h2></div><div class="card" style="overflow-x:auto"><table class="tbl"><thead><tr><th>Km</th><th class="opt-m">Temps</th><th>Allure</th><th>GAP</th><th>FC</th><th>D+</th><th>D-</th><th class="opt">Pente</th></tr></thead><tbody>';
+    // Splits — v114 : vue « Tours » (laps Garmin) par défaut pour une séance structurée, bascule « Km »
+    var hasLaps = d.laps && d.laps.laps && d.laps.laps.length > 1, lapsDef = hasLaps && lapStructured(d.laps.laps);
+    var showLapsToggle = hasLaps && (lapsDef || d.laps.laps.slice(0, -1).some(function (l) { return Math.abs((+l.d || 0) - 1000) > 5; }));
+    if (S.lapAct !== a.activity_id) { S.lapAct = a.activity_id; S.lapF = 'all'; S.lapSort = 'n'; S.splitView = lapsDef ? 'tours' : 'km'; }
+    var sv = showLapsToggle ? S.splitView : 'km';
+    h += '<div class="spl"><div class="sec"><h2><span class="n">≡</span>' + (showLapsToggle ? 'Splits' : 'Splits') + '</h2>' + (showLapsToggle ? '<div class="right"><div class="seg" id="svSeg"><button data-sv="tours" class="' + (sv === 'tours' ? 'on' : '') + '">Circuits</button><button data-sv="km" class="' + (sv === 'km' ? 'on' : '') + '">Km</button></div></div>' : '') + '</div>';
+    if (showLapsToggle) h += '<div id="lpPane"' + (sv === 'tours' ? '' : ' hidden') + '>' + renderLaps(d) + '</div>';
+    h += '<div class="card" id="kmPane" style="overflow-x:auto"' + (sv === 'km' ? '' : ' hidden') + '><table class="tbl"><thead><tr><th>Km</th><th class="opt-m">Temps</th><th>Allure</th><th>GAP</th><th>FC</th><th>D+</th><th>D-</th><th class="opt">Pente</th></tr></thead><tbody>';
     var paces = sp.map(function (s) { return +s.pace_s_km; }), pmin = Math.min.apply(null, paces), pmax = Math.max.apply(null, paces);
     sp.forEach(function (s) {
       var w = pmax > pmin ? 30 + 70 * (pmax - s.pace_s_km) / (pmax - pmin) : 60;
@@ -1860,6 +2035,12 @@
     $('#view').innerHTML = h;
     $('#back').onclick = function () { history.length > 1 ? go('week') : go('week'); };
     $$('[data-cb]').forEach(function (b) { b.onclick = function () { S.colorBy = b.getAttribute('data-cb'); $$('[data-cb]').forEach(function (x) { x.classList.toggle('on', x === b); }); drawTrack(tr); }; });
+    if (showLapsToggle) {
+      bindLaps(d); if (sv === 'tours') drawLaps(d);
+      $$('#svSeg [data-sv]').forEach(function (b) { b.onclick = function () { S.splitView = b.getAttribute('data-sv'); $$('#svSeg [data-sv]').forEach(function (x) { x.classList.toggle('on', x === b); });
+        $('#lpPane').hidden = S.splitView !== 'tours'; $('#kmPane').hidden = S.splitView !== 'km'; if (S.splitView === 'tours') drawLaps(d); }; });
+    }
+    S.detailLaps = lapsDef ? d.laps.laps : null;
     if (tr && tr.profile && tr.profile.length) { drawProfile(tr); initMap(tr); drawTrack(tr); }
     else { $('#prof').parentNode.innerHTML = '<div class="empty">Pas de trace.</div>'; $('#map').innerHTML = '<div class="empty">Pas de carte.</div>'; }
   }
@@ -1901,7 +2082,7 @@
     var ds = [{ label: 'Altitude (m)', data: P.map(function (p) { return { x: p[0] / 1000, y: p[1] }; }), borderColor: '#1F2422', borderWidth: 1.6, backgroundColor: '#7CB342', fill: false, pointRadius: 0, pointHoverRadius: 4, pointHoverBackgroundColor: '#fff', pointHoverBorderWidth: 2, yAxisID: 'y', tension: 0 }];
     if (hasHr) ds.push({ label: 'FC (bpm)', data: P.map(function (p) { return { x: p[0] / 1000, y: p[2] }; }), borderColor: '#D64545', borderWidth: 1, pointRadius: 0, pointHoverRadius: 4, pointHoverBackgroundColor: '#fff', pointHoverBorderWidth: 2, yAxisID: 'y2', tension: 0 });
     var c = new Chart($('#prof'), {
-      type: 'line', data: { datasets: ds }, plugins: [slopeFill, hoverLine],
+      type: 'line', data: { datasets: ds }, plugins: [slopeFill, lapBands, hoverLine],
       options: {
         responsive: true, maintainAspectRatio: false, animation: false, parsing: true, normalized: true,
         interaction: { mode: 'index', intersect: false },
@@ -1915,7 +2096,10 @@
         onHover: function (e, els) { if (els && els.length && S.map) { var p = P[els[0].index]; if (p) S.cursor.setLatLng([p[5], p[6]]).setStyle({ opacity: 1, fillOpacity: 1 }); } }
       }
     });
-    c.$slope = slopeClasses(P); c.draw();
+    c.$slope = slopeClasses(P);
+    if (S.detailLaps) { var maxKm = P[P.length - 1][0] / 1000, totD = S.detailLaps.reduce(function (a, l) { return a + (+l.d || 0); }, 0), sc = totD > 0 && maxKm > 0 ? maxKm / (totD / 1000) : 1; // tours Garmin recalés sur la distance de la trace
+      c.$laps = S.detailLaps.map(function (l) { return [(+l.d0 || 0) / 1000 * sc, ((+l.d0 || 0) + (+l.d || 0)) / 1000 * sc, l.k]; }); }
+    c.draw();
     S.charts.push(c);
   }
   /** Infobulle du profil : au-dessus de la zone tracée, centrée sur le curseur (bornée aux bords), jamais sur la courbe. */

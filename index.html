@@ -1484,6 +1484,74 @@ html:has(#btn-import.spin) .topbar:after{opacity:1;animation:syncLine 1.3s var(-
 .pc.pv .pc-note{padding:0 12px 11px}
 @media (max-width:440px){.pv-mets,.pv-diff,.pv-more,.pv-same{margin-left:0}}
 @media (max-width:380px){.pv-name b{font-size:17px}.pv-row{grid-template-columns:54px 1fr}}
+/* ---------- v114 : circuits (laps Garmin) dans la fiche sortie ---------- */
+#lpPane[hidden],#kmPane[hidden]{display:none!important}
+.lp{display:flex;flex-direction:column;gap:10px;min-width:0}
+.lp>*,.lp-tools,.lp-chips{min-width:0;max-width:100%}
+.lk-wu{background:#E8A830}.lk-work{background:#D64545}.lk-rec{background:#3DBB6A}.lk-cd{background:#6E97CC}.lk-run{background:#4A4F4C}
+.lk-b-wu{--k:#E8A830}.lk-b-work{--k:#D64545}.lk-b-rec{--k:#3DBB6A}.lk-b-cd{--k:#6E97CC}.lk-b-run{--k:#4A4F4C}
+.lp-head{padding:12px 14px 10px}
+.lp-ttl{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:9px}
+.lp-ttl b{font-family:var(--head);font-weight:800;font-size:21px;text-transform:uppercase;letter-spacing:.01em;line-height:1}
+.lp-sub{font-size:11.5px;color:var(--ink-2)}
+.lp-strip{display:flex;gap:2px;height:22px;border-radius:5px;overflow:hidden;background:var(--line-2)}
+.lp-strip i{display:block;min-width:3px;cursor:pointer;transition:opacity .2s}
+.lp-strip i:not(.lk-work){height:62%;align-self:flex-end;border-radius:2px 2px 0 0}
+.lp-strip i.dim{opacity:.22}
+.lp-leg{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.lp-leg span,.lp-card .mono-label,.lp-chip,.lp-tag{display:inline-flex;align-items:center;gap:5px}
+.lp-leg i,.lp-card .mono-label i,.lp-chip i,.lp-tag i{width:8px;height:8px;border-radius:2px;flex:none;display:inline-block}
+.lp-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.lp-card{background:#fff;border:1px solid var(--line);border-left:3px solid var(--k);border-radius:var(--radius);padding:10px 12px;cursor:pointer;transition:box-shadow .2s}
+.lp-card:hover{box-shadow:0 2px 8px rgba(31,36,34,.08)}
+.lp-card.wide{grid-column:span 2;grid-row:span 2;background:linear-gradient(180deg,rgba(214,69,69,.06),#fff 60%)}
+.lp-big{font-family:var(--head);font-weight:800;font-size:28px;line-height:1.05;margin-top:3px}
+.lp-card.wide .lp-big{font-size:38px;color:#B23A3A}
+.lp-big small{font-size:12px;color:var(--muted);font-weight:700;margin-left:2px}
+.lp-meta{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:11.5px;color:var(--ink-2);margin-top:2px}
+.lp-meta small{color:var(--muted)}
+.lp-kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.lp-kpis>div,.lp-cmp-g>div{display:flex;flex-direction:column;min-width:0}
+.lp-kpis .mono-label{font-size:9.5px}
+.lp-kpis b{font-family:var(--head);font-size:19px;font-weight:800;line-height:1.1;white-space:nowrap}
+.lp-kpis em,.lp-cmp-g em{font-style:normal;font-size:11px;color:var(--ink-2)}
+em.good{color:var(--green-d)!important;font-weight:600} em.bad{color:#C8442F!important;font-weight:600}
+.lp-cmp{padding:10px 14px}
+.lp-cmp-g{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:8px}
+.lp-cmp-g span{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.lp-cmp-g b{font-family:var(--head);font-size:22px;font-weight:800;line-height:1.1}
+.lp-cmp-g small{font-size:10.5px;color:var(--muted)}
+.lp-tools{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.lp-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding:1px}
+.lp-chips::-webkit-scrollbar{display:none}
+.lp-chip{font-family:var(--mono);font-size:11px;letter-spacing:.04em;background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 11px;cursor:pointer;color:var(--ink-2);white-space:nowrap;transition:background .15s,color .15s}
+.lp-chip small{font-size:10px;color:var(--muted);margin-left:2px}
+.lp-chip.on{background:var(--ink);border-color:var(--ink);color:#fff} .lp-chip.on small{color:rgba(255,255,255,.7)}
+.lp-chart{padding:10px 10px 6px}
+.lp-ct{margin:0 4px 6px;text-transform:none;letter-spacing:.04em;font-size:11px;color:var(--ink-2)}
+.lp-ct .muted{font-size:10px}
+.lp-cv{position:relative;height:230px} .lp-cv.sm{height:190px}
+.lp-tbl td{white-space:nowrap}
+.lp-tbl tbody tr.lr-work td{background:rgba(214,69,69,.04)}
+.lp-tbl tbody tr.lr-work td:first-child{box-shadow:inset 3px 0 0 #D64545}
+.lp-tbl tfoot td{font-weight:600;border-top:1px solid var(--line);border-bottom:0;background:var(--parchment-2)}
+.lp-tag{font-size:10.5px;letter-spacing:.04em;padding:2px 7px;border-radius:999px;background:#fff;box-shadow:inset 0 0 0 1px var(--k);color:var(--ink)}
+.lp-rep{display:inline-block;margin-left:5px;font-size:9.5px;color:#B23A3A;font-weight:600}
+.lp-tbl .opt-x{color:var(--muted);font-size:10px;display:none}
+.lp-tbl tr.flash td{animation:lpflash 1.4s ease}
+@keyframes lpflash{0%,30%{background:rgba(232,168,48,.35)}100%{background:transparent}}
+@media (max-width:900px){ .lp-cards{grid-template-columns:repeat(2,1fr)} .lp-cmp-g{grid-template-columns:repeat(2,1fr)} }
+@media (max-width:760px){
+  .lp-card.wide{grid-column:1/-1;grid-row:auto}
+  .lp-card{padding:9px 11px} .lp-big{font-size:24px} .lp-card.wide .lp-big{font-size:34px}
+  .lp-tbl .opt-x{display:inline}
+  .lp-tbl th,.lp-tbl td{padding:7px 5px}
+  .lp-cv{height:210px} .lp-cv.sm{height:170px}
+  .lp-tools{flex-direction:column;align-items:stretch} .lp-sort{align-self:flex-end}
+  .lp-chip{min-height:36px}
+  .lp-chips{flex-wrap:wrap;overflow:visible}
+}
+@media (prefers-reduced-motion:reduce){.lp-tbl tr.flash td{animation:none}.lp-strip i,.lp-card{transition:none}}
 </style>
 
 </head>
@@ -1562,18 +1630,18 @@ html:has(#btn-import.spin) .topbar:after{opacity:1;animation:syncLine 1.3s var(-
   <div id="notif" role="dialog" aria-label="Notifications du coach"><b>🔔 Notifications du coach</b>Reçois une notification quand le coach t'écrit. Toucher la notification ouvre directement le Coach.
     <div class="row"><button type="button" id="notif-later">Plus tard</button><button type="button" class="go" id="notif-go">Activer les notifications</button></div></div>
   <script>
-    window.APP_BUILD = '113-p7'; window.UI_TOKEN = null;
+    window.APP_BUILD = '114-p7'; window.UI_TOKEN = null;
     try { window.BOOT = JSON.parse(localStorage.getItem('dcapb-boot') || 'null'); } catch (e) { window.BOOT = null; }
     window.BOOT_AT = 0; // v103 : copie locale = à revalider dès l'affichage (sinon la semaine restait celle du matin)
   </script>
-  <script src="api.js?b=113-p7"></script>
-  <script src="bridge.js?b=113-p7"></script>
-  <script src="updater.js?b=113-p7"></script>
+  <script src="api.js?b=114-p7"></script>
+  <script src="bridge.js?b=114-p7"></script>
+  <script src="updater.js?b=114-p7"></script>
   <script>
     (function () {
       function etToday() { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()); } catch (e) { return ''; } }
       var started = false;
-      function start() { if (started) return; started = true; var s = document.createElement('script'); s.src = 'app.js?b=113-p7'; document.body.appendChild(s); }
+      function start() { if (started) return; started = true; var s = document.createElement('script'); s.src = 'app.js?b=114-p7'; document.body.appendChild(s); }
       var b = DCAP.boot().then(function (d) { if (!started && d.week) { window.BOOT = d.week; window.BOOT_AT = Date.now(); } });
       if (window.BOOT && window.BOOT.today === etToday()) start(); // cache du jour : affichage immédiat, rafraîchi en fond
       else { b.then(start, start); setTimeout(start, window.BOOT ? 2500 : 15000); } // cache périmé : on attend un peu le serveur
