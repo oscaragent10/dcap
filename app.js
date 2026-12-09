@@ -549,7 +549,7 @@
     }
     ex.forEach(function (x) { if (x.rpe !== null && x.rpe !== undefined) x.rpeSaved = true; });
     G = { d: d, ex: ex, note: (draft && draft.note) || (d.log && d.log.note) || '', key: draftKey, finished: d.log && d.log.finished_at, saveSt: d.log ? 'saved' : '', timer: null, inflight: false, dirty: false, prevMap: {},
-      base: (d.log && d.log.updated_at) || '', removed: (draft && draft.removed) || [] };
+      base: (d.log && d.log.updated_at) || '', removed: gymUnionRemoved(draft && draft.removed, d.log && d.log.removed) };
     if (draft && draft.ex && d.log) gymMergeIn(d.log.exercises, true); // brouillon local plus récent : on y rajoute quand même les exos ajoutés côté serveur
     d.parsed.exercises.forEach(function (p) { G.prevMap[p.name] = p; });
   }
@@ -567,6 +567,19 @@
   // v98 : fusion. Un exo présent côté serveur (ajouté par le coach / l'agenda) mais absent de l'écran est ajouté à la fin,
   // sauf s'il a été retiré ici. Jamais l'inverse : l'écran n'efface rien de ce qui est stocké.
   function gymExKey(n) { return String(n || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80); }
+  // v115 : union de listes de noms d'exos retirés (sans doublon, clé insensible casse/accents).
+  function gymUnionRemoved() {
+    var out = [], seen = {};
+    for (var i = 0; i < arguments.length; i++) (arguments[i] || []).forEach(function (n) { var k = gymExKey(n); if (!k || seen[k]) return; seen[k] = 1; out.push(n); });
+    return out;
+  }
+  // v115 : renommer un exo = modifier l'exo en place. L'ancien nom est noté « retiré » pour que la fusion (exos du plan / du serveur,
+  // cf. v98) ne le rajoute pas à la fin de la séance. S'il est encore porté par un autre exo de l'écran, on n'y touche pas.
+  function gymNoteRenamed(oldName, newName) {
+    if (!G || !oldName || gymExKey(oldName) === gymExKey(newName)) return;
+    if (G.ex.some(function (x) { return gymExKey(x.name) === gymExKey(oldName); })) return;
+    G.removed = gymUnionRemoved(G.removed, [oldName]);
+  }
   function gymMergeIn(list, silent) {
     if (!G || !list || !list.length) return [];
     var have = {}; G.ex.forEach(function (e) { have[gymExKey(e.name)] = 1; }); (G.removed || []).forEach(function (n) { have[gymExKey(n)] = 1; });
@@ -693,7 +706,7 @@
         else if (act === 'add') { var last = e.sets[e.sets.length - 1] || { weight_lbs: null }; var c = JSON.parse(JSON.stringify(last)); c.status = 'todo'; e.sets.push(c); re = true; }
         else if (act === 'del') { if (e.sets.length > 1) e.sets.pop(); re = true; }
         else if (act === 'menu') { var rp = $('.gx-repl', card); rp.hidden = !rp.hidden; gymPanel(!rp.hidden); if (!rp.hidden) { var rpi = $('input', rp); setTimeout(function () { rpi.scrollIntoView({ block: 'center' }); }, 50); } return; }
-        else if (act === 'repl-ok') { var nv = $('.gx-repl input', card).value.trim(); if (!nv) return; var ne = gymFromParsed(gymLookup(nv)); ne.sets = e.sets.map(function () { return JSON.parse(JSON.stringify(ne.sets[0])); }); G.ex[i] = ne; re = true; }
+        else if (act === 'repl-ok') { var nv = $('.gx-repl input', card).value.trim(); if (!nv) return; var ne = gymFromParsed(gymLookup(nv)); ne.sets = e.sets.map(function () { return JSON.parse(JSON.stringify(ne.sets[0])); }); var oldN = e.name; G.ex[i] = ne; gymNoteRenamed(oldN, ne.name); re = true; }
         else if (act === 'edit') { gymEdit(i); return; }
         else if (act === 'order') { G.order = true; gymPanel(false); renderGym(); var oc = $('.gym-ex[data-ex="' + i + '"]'); if (oc) oc.scrollIntoView({ block: 'center' }); return; }
         else if (act === 'rm') { if (!confirm('Retirer « ' + e.name + ' » ?')) return; G.ex.splice(i, 1); re = true; }
@@ -751,7 +764,7 @@
       if (a === 'step') { step = +b.getAttribute('data-v'); $$('[data-ge="step"]', ov).forEach(function (x) { x.classList.toggle('on', x === b); }); return; }
       if (a === 'rm') { if (!confirm('Retirer « ' + src.name + ' » de la séance ?')) return; close(); G.removed = (G.removed || []).concat([G.ex[i].name]); G.ex.splice(i, 1); gymSaveSoon(); renderGym(); window.scrollTo(0, y0); return; }
       if (a === 'save') {
-        read(); G.ex[i] = e;
+        read(); G.ex[i] = e; gymNoteRenamed(src.name, e.name); // v115
         if (step !== step0) { G.d.steps = G.d.steps || {}; G.d.steps[gymKey(e.name)] = step; gymPersistStep(e.name, step, 0); }
         close(); gymSaveSoon(); renderGym(); window.scrollTo(0, y0);
       }
@@ -1120,7 +1133,7 @@
     var uni = /bulgar|split squat|step ?down|unilat|pallof|fente|lunge/i.test(name);
     return { name: hit ? hit[0] : name, sets: 3, reps_min: 8, reps_max: 10, weight_lbs: hit ? hit[1] : null, unilateral: uni };
   }
-  window.addEventListener('beforeunload', function () { if (G && G.dirty) try { localStorage.setItem(G.key, JSON.stringify({ t: Date.now(), ex: G.ex, note: G.note })); } catch (e) {} });
+  window.addEventListener('beforeunload', function () { if (G && G.dirty) try { localStorage.setItem(G.key, JSON.stringify({ t: Date.now(), ex: G.ex, note: G.note, removed: G.removed })); } catch (e) {} });
 
   // ------------------------------------------------------------------ MOIS
   function loadMonth() {
@@ -3175,7 +3188,7 @@
       var key = 'dcap-reload-to', tried = null; try { tried = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) {}
       if (tried && tried.b === nb && Date.now() - tried.at < 10 * 60000) { toast('Nouvelle version ' + nb + ' : ferme puis rouvre l\'app', 8000); return; } // pas de boucle
       try { localStorage.setItem(key, JSON.stringify({ b: nb, at: Date.now() })); } catch (e) {}
-      if (G && G.dirty) try { localStorage.setItem(G.key, JSON.stringify({ t: Date.now(), ex: G.ex, note: G.note })); } catch (e) {} // la séance en cours survit
+      if (G && G.dirty) try { localStorage.setItem(G.key, JSON.stringify({ t: Date.now(), ex: G.ex, note: G.note, removed: G.removed })); } catch (e) {} // la séance en cours survit
       lsClear(); // caches de vues (données) ; brouillons de séance et écran ouvert conservés
       if (Wrapper.active) { Wrapper.send({ type: 'reload', build: nb }); setTimeout(function () { toast('Nouvelle version ' + nb + ' : ferme puis rouvre l\'app', 8000); }, 5000); }
       else toast('Nouvelle version ' + nb + ' : recharge la page', 8000);
@@ -3189,7 +3202,7 @@
       if ($('#modal').classList.contains('open')) return true; if (G && (G.inflight || G.saveSt === 'pending')) return true; return false; },
     hardBusy: function () { if (S.view === 'gym' || (G && (G.dirty || G.inflight || G.saveSt === 'pending'))) return true; // v102 : séance muscu ouverte
       var ci = $('#chat-input'); if (ci && ci.value.trim()) return true; return false; }, // message de chat en cours d'écriture
-    save: function () { try { if (G && G.dirty) localStorage.setItem(G.key, JSON.stringify({ t: Date.now(), ex: G.ex, note: G.note })); } catch (e) {}
+    save: function () { try { if (G && G.dirty) localStorage.setItem(G.key, JSON.stringify({ t: Date.now(), ex: G.ex, note: G.note, removed: G.removed })); } catch (e) {}
       try { var v = $('#chat-input').value; if (v) localStorage.setItem('dcap-chat-draft', v); } catch (e) {} }
   };
   try { var cd = localStorage.getItem('dcap-chat-draft'); if (cd && !$('#chat-input').value) { $('#chat-input').value = cd; $('#chat-input').dispatchEvent(new Event('input')); } localStorage.removeItem('dcap-chat-draft'); } catch (e) {}
